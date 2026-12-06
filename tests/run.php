@@ -341,5 +341,24 @@ try {
 }
 check('build: overlapping tables throw', true, $e !== null);
 
+/*
+ * ttfrebuild.php
+ */
+foreach (array_keys($dirs) as $file) {
+    list($status, $stdout, $stderr) = runPHP(array('sample/ttfrebuild.php', '-f', "tests/data/$file"), '');
+    check("ttfrebuild $file: exit status", 0, $status);
+    check("ttfrebuild $file: no warnings", '', $stderr);
+    check("ttfrebuild $file: output", data($file), $stdout);
+}
+list($status, $stdout, $stderr) = runPHP(array('sample/ttfrebuild.php', '-f', '-'), data('otto.otf'));
+check('ttfrebuild stdin: output', data('otto.otf'), $stdout);
+list($status, $stdout, $stderr) = runPHP(array('sample/ttfrebuild.php', '-f', 'tests/data/truncated_dir.ttf'), '');
+check('ttfrebuild error: exit status', 1, $status);
+check('ttfrebuild error: message', "getUI32BE: 65 < 64 + 4\n", $stderr);
+check('ttfrebuild error: no output', '', $stdout);
+list($status, $stdout, $stderr) = runPHP(array('sample/ttfrebuild.php'), '');
+check('ttfrebuild no argument: exit status', 1, $status);
+check('ttfrebuild no argument: usage', 0, strpos($stderr, 'Usage: php ttfrebuild.php -f <ttf_file>'));
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
