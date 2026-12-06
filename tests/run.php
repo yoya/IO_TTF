@@ -290,5 +290,56 @@ ob_start();
 $t->dump(array('hexdump' => true));
 check('dump -h: directory only', false, strpos(ob_get_clean(), 'table data:'));
 
+/*
+ * build: round trip, edit, unsupported input
+ */
+function parsed2($data) {
+    $t = new IO_TTF();
+    $t->parse($data);
+    return $t;
+}
+foreach (array_keys($dirs) as $file) {
+    check("build: $file round trip", data($file), parsed($file)->build());
+}
+// a non 4 byte aligned table offset and extra bytes between and after the tables are kept
+$odd = substr(data('apple.ttf'), 0, 76)."XYZ".substr(data('apple.ttf'), 76)."TRAILER";
+$odd = substr_replace($odd, pack('N', 79), 12 + 16 + 8, 4);
+check('build: gap and trailing bytes kept', $odd, parsed2($odd)->build());
+// edit: a longer post table moves head, lengths and offsets recomputed
+$t = parsed('apple.ttf');
+$t->_tableData[0] .= "\1\2\3\4\5";  // post: 32 -> 37 bytes
+$b = $t->build();
+$t2 = parsed2($b);
+check('build edit: post length', 37, $t2->_table[0]['length']);
+check('build edit: post offset', 44, $t2->_table[0]['offset']);
+check('build edit: head offset (aligned)', 76 + 8, $t2->_table[1]['offset']);
+check('build edit: head data', $t->_tableData[1], $t2->_tableData[1]);
+check('build edit: post data', $t->_tableData[0], $t2->_tableData[0]);
+check('build edit: checkSum as parsed', $t->_table[0]['checkSum'], $t2->_table[0]['checkSum']);
+check('build edit: size', 132 + 8, strlen($b));
+// edit: a table removed, numTables recomputed (searchRange etc. as parsed)
+$t = parsed('otto.otf');
+unset($t->_table[0]);
+$t2 = parsed2($t->build());
+check('build remove: tags', array('head', 'maxp'), array_map(function($x) { return $x['tag']; }, array_values($t2->_table)));
+check('build remove: numTables', 2, $t2->_offsetTable['numTables']);
+check('build remove: searchRange as parsed', $t->_offsetTable['searchRange'], $t2->_offsetTable['searchRange']);
+// tables outside the input or overlapping cannot be built
+$t = new IO_TTF();
+$t->parse(substr(data('minimal.ttf'), 0, 172));
+$e = null;
+try {
+    $t->build();
+} catch (IO_Bit_Exception $e) {
+}
+check('build: table outside the input throws', true, $e !== null);
+$ov = substr_replace(data('apple.ttf'), pack('N', 60), 12 + 16 + 8, 4); // head inside post
+$e = null;
+try {
+    parsed2($ov)->build();
+} catch (IO_Bit_Exception $e) {
+}
+check('build: overlapping tables throw', true, $e !== null);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);

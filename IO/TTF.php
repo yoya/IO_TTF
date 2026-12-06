@@ -112,4 +112,71 @@ class IO_TTF {
             }
         }
     }
+
+    /*
+     * build: write the font from the parsed structure.
+     *   numTables and each table's offset and length are recomputed from
+     *   _table and _tableData. The tables are laid out in the original file
+     *   order with the original bytes between them (padding, unknown data).
+     *   sfnt version, searchRange, entrySelector, rangeShift and checkSum
+     *   (and head.checkSumAdjustment) are written as parsed, not recomputed.
+     */
+    function build($opts = array()) {
+        if (is_null($this->_offsetTable) || is_null($this->_firstGap)) {
+            throw new IO_Bit_Exception("build: offset table or table layout is not available");
+        }
+        $keys = array_keys($this->_table);
+        foreach ($keys as $k) {
+            if (! isset($this->_tableGap[$k]) || ! isset($this->_tableData[$k]) || ! is_string($this->_tableData[$k])) {
+                throw new IO_Bit_Exception("build: table ".$this->_table[$k]['tag']." is outside the input or overlaps another");
+            }
+        }
+        // file order of the original offsets
+        $order = $keys;
+        usort($order, function($a, $b) {
+            $ta = $this->_table[$a];
+            $tb = $this->_table[$b];
+            if ($ta['offset'] !== $tb['offset']) {
+                return ($ta['offset'] < $tb['offset']) ? -1 : 1;
+            }
+            if ($ta['length'] !== $tb['length']) {
+                return ($ta['length'] < $tb['length']) ? -1 : 1;
+            }
+            return ($a < $b) ? -1 : 1;
+        });
+        $numTables = count($keys);
+        $offset = 12 + 16 * $numTables + strlen($this->_firstGap);
+        $newOffset = [];
+        $body = '';
+        foreach ($order as $k) {
+            $t = $this->_table[$k];
+            $data = $this->_tableData[$k];
+            $gap = $this->_tableGap[$k];
+            if (strlen($data) !== $t['length']) {
+                // the size changed: zero padding to 4 bytes instead of the old padding
+                $oldPad = (4 - $t['length'] % 4) % 4;
+                $gap = str_repeat("\0", (4 - strlen($data) % 4) % 4).substr($gap, min($oldPad, strlen($gap)));
+            }
+            $newOffset[$k] = $offset;
+            $body .= $data.$gap;
+            $offset += strlen($data.$gap);
+        }
+        $o = $this->_offsetTable;
+        $bit = new IO_Bit();
+        $bit->putData($o['sfntVersion']);
+        $bit->putUI16BE($numTables);
+        $bit->putUI16BE($o['searchRange']);
+        $bit->putUI16BE($o['entrySelector']);
+        $bit->putUI16BE($o['rangeShift']);
+        foreach ($keys as $k) {
+            $t = $this->_table[$k];
+            $bit->putData($t['tag']);
+            $bit->putUI32BE($t['checkSum']);
+            $bit->putUI32BE($newOffset[$k]);
+            $bit->putUI32BE(strlen($this->_tableData[$k]));
+        }
+        $bit->putData($this->_firstGap);
+        $bit->putData($body);
+        return $bit->output();
+    }
 }
