@@ -15,30 +15,101 @@ if (is_readable('vendor/autoload.php')) {
 class IO_TTF {
     var $_scalerType = null;
     var $_table = [];
+    // added for dump -h and build() (the keys of _table are unchanged)
+    var $_ttfdata = null;     // the input of the last parse()
+    var $_offsetTable = null; // sfntVersion, numTables, searchRange, entrySelector, rangeShift (null if cut)
+    var $_firstGap = null;    // bytes between the table directory and the first table in file order
+    var $_tableData = [];     // same keys as _table: the table body (null if outside the input)
+    var $_tableGap = [];      // same keys as _table: bytes after the table up to the next one (or the end)
+    var $_tableDirOffset = []; // same keys as _table: offset of the 16 byte directory entry
     function parse($ttfdata, $opts = array()) {
         $bit = new IO_Bit();
         $bit->input($ttfdata);
         $this->_scalerType = $bit->incrementOffset(4, 0); // unknown field
         $numTables = $bit->getUI16BE();
         $bit->incrementOffset(6, 0); // unknown field
+        $keys = [];
         for ($i = 0; $i < $numTables; $i++) {
+            $dirOffset = 12 + 16 * $i;
             $tag = $bit->getData(4);
             $checkSum = $bit->getUI32BE();
             $offset = $bit->getUI32BE();
             $length = $bit->getUI32BE();
             $this->_table []= [ "tag" => $tag, "checkSum" => $checkSum,
                                 "offset" => $offset, "length" => $length ];
+            end($this->_table);
+            $keys []= key($this->_table);
+            $this->_tableDirOffset[key($this->_table)] = $dirOffset;
+        }
+        // the rest is read without exceptions, so that parse() fails as before
+        $this->_ttfdata = $ttfdata;
+        $size = strlen($ttfdata);
+        if ($size >= 12) {
+            $this->_offsetTable = array_combine(
+                ['sfntVersion', 'numTables', 'searchRange', 'entrySelector', 'rangeShift'],
+                array_merge([substr($ttfdata, 0, 4)], array_values(unpack('n4', substr($ttfdata, 4, 8)))));
+        } else {
+            $this->_offsetTable = null;
+        }
+        // tables in file order (by offset, then by length for empty tables)
+        usort($keys, function($a, $b) {
+            $ta = $this->_table[$a];
+            $tb = $this->_table[$b];
+            if ($ta['offset'] !== $tb['offset']) {
+                return ($ta['offset'] < $tb['offset']) ? -1 : 1;
+            }
+            if ($ta['length'] !== $tb['length']) {
+                return ($ta['length'] < $tb['length']) ? -1 : 1;
+            }
+            return ($a < $b) ? -1 : 1;
+        });
+        $pos = 12 + 16 * $numTables;
+        $this->_firstGap = null;
+        foreach ($keys as $n => $k) {
+            $t = $this->_table[$k];
+            $end = $t['offset'] + $t['length'];
+            $this->_tableData[$k] = ($end <= $size) ? substr($ttfdata, $t['offset'], $t['length']) : null;
+            $next = isset($keys[$n + 1]) ? $this->_table[$keys[$n + 1]]['offset'] : $size;
+            $this->_tableGap[$k] = ($end <= $next) ? substr($ttfdata, $end, $next - $end) : null; // null: overlap
+            if ($n === 0) {
+                $this->_firstGap = ($pos <= $t['offset']) ? substr($ttfdata, $pos, $t['offset'] - $pos) : null;
+            }
+        }
+        if ($numTables === 0) {
+            $this->_firstGap = (string) substr($ttfdata, $pos);
         }
     }
 
-    function dump() {
-        foreach ($this->_table as $tagInfo) {
+    function dump($opts = array()) {
+        $hexdump = (empty($opts['hexdump']) === false) && is_string($this->_ttfdata);
+        if ($hexdump) {
+            $bit = new IO_Bit();
+            $bit->input($this->_ttfdata);
+            $size = strlen($this->_ttfdata);
+            $o = $this->_offsetTable;
+            if (is_null($o)) {
+                echo "OffsetTable: (truncated)".PHP_EOL;
+            } else {
+                printf("OffsetTable: sfntVersion:0x%s numTables:%d searchRange:%d entrySelector:%d rangeShift:%d".PHP_EOL,
+                       bin2hex($o['sfntVersion']), $o['numTables'], $o['searchRange'], $o['entrySelector'], $o['rangeShift']);
+            }
+            $bit->hexdump(0, min(12, $size));
+        }
+        foreach ($this->_table as $k => $tagInfo) {
             $tag = $tagInfo["tag"];
             $checkSum = $tagInfo["checkSum"];
             $offset = $tagInfo["offset"];
             $length = $tagInfo["length"];
             echo "tag:$tag checkSum:$checkSum offset:$offset length:$length";
             echo PHP_EOL;
+            if ($hexdump && isset($this->_tableDirOffset[$k])) {
+                $bit->hexdump($this->_tableDirOffset[$k], 16);
+                $len = min($length, max(0, $size - $offset));
+                if ($len > 0) {
+                    echo "  table data:".PHP_EOL;
+                    $bit->hexdump($offset, $len);
+                }
+            }
         }
     }
 }

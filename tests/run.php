@@ -228,7 +228,7 @@ check('directory only: table count', 10, count($t->_table));
  * ttfdump.php on the test data
  */
 foreach (array_keys($dirs) as $file) {
-    foreach (array(array(), array('-h', '-v', '-d')) as $opts) {
+    foreach (array(array(), array('-v', '-d')) as $opts) {
         list($status, $stdout, $stderr) = runPHP(array_merge(array('sample/ttfdump.php'), $opts, array('-f', "tests/data/$file")), '');
         $o = implode('', $opts);
         check("ttfdump $o $file: exit status", 0, $status);
@@ -249,6 +249,46 @@ check('ttfdump no argument: exit status', 1, $status);
 check('ttfdump no argument: usage', 0, strpos($stderr, 'Usage: php ttfdump.php -f <ttf_file>'));
 list($status, $stdout, $stderr) = runPHP(array('sample/ttfdump.php', '-f', 'tests/data/no/such.ttf'), '');
 check('ttfdump no file: exit status', 1, $status);
+
+/*
+ * dump -h: offset table, each directory entry and each table's data
+ */
+function hexdumpOf($data, $offset, $length) {
+    $b = new IO_Bit();
+    $b->input($data);
+    ob_start();
+    $b->hexdump($offset, $length);
+    return ob_get_clean();
+}
+$d = data('apple.ttf');
+$t = parsed('apple.ttf');
+ob_start();
+$t->dump(array('hexdump' => true));
+$hex = ob_get_clean();
+$expect = "OffsetTable: sfntVersion:0x74727565 numTables:2 searchRange:32 entrySelector:1 rangeShift:0\n".hexdumpOf($d, 0, 12);
+foreach (array(array(0, 'post', 44, 32), array(1, 'head', 76, 54)) as $e) {
+    list($i, $tag, $off, $len) = $e;
+    $expect .= "tag:$tag checkSum:".$t->_table[$i]['checkSum']." offset:$off length:$len\n"
+              .hexdumpOf($d, 12 + 16 * $i, 16)."  table data:\n".hexdumpOf($d, $off, $len);
+}
+check('dump -h: apple.ttf', $expect, $hex);
+check('dump -h: hexdump header present', true, strpos($hex, '0123456789abcdef') !== false);
+check('dump without -h: no hexdump', false, strpos(dumped($t), '0123456789abcdef'));
+foreach (array_keys($dirs) as $file) {
+    list($status, $stdout, $stderr) = runPHP(array('sample/ttfdump.php', '-h', '-f', "tests/data/$file"), '');
+    $t = parsed($file);
+    ob_start();
+    $t->dump(array('hexdump' => true));
+    check("ttfdump -h $file: exit status", 0, $status);
+    check("ttfdump -h $file: no warnings", '', $stderr);
+    check("ttfdump -h $file: output", ob_get_clean(), $stdout);
+}
+// table data outside the input (directory only): only the bytes that exist are dumped
+$t = new IO_TTF();
+$t->parse(substr(data('minimal.ttf'), 0, 172));
+ob_start();
+$t->dump(array('hexdump' => true));
+check('dump -h: directory only', false, strpos(ob_get_clean(), 'table data:'));
 
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
