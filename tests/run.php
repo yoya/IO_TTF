@@ -191,12 +191,13 @@ check('no_tables.ttf: dump', '', dumped(parsed('no_tables.ttf')));
 $big = array_filter(parsed('minimal.ttf')->_table, function($x) { return $x['checkSum'] > 0x7fffffff; });
 check('minimal.ttf: checkSum >= 2^31 present', true, count($big) > 0);
 
-// parse() twice on the same object appends to _table (documented)
+// A second font replaces both the directory and its associated data.
 $t = new IO_TTF();
 $t->parse(data('apple.ttf'));
 $t->parse(data('otto.otf'));
-check('parse twice: appended', array('post', 'head', 'CFF ', 'head', 'maxp'),
+check('parse twice: replaced', array('CFF ', 'head', 'maxp'),
       array_map(function($x) { return $x['tag']; }, $t->_table));
+check('parse twice: rebuild', data('otto.otf'), $t->build());
 
 // truncated input
 foreach (array('truncated_dir.ttf' => 'getUI32BE: 65 < 64 + 4',
