@@ -23,6 +23,10 @@ class IO_TTF {
     var $_tableGap = [];      // same keys as _table: bytes after the table up to the next one (or the end)
     var $_tableDirOffset = []; // same keys as _table: offset of the 16 byte directory entry
     function parse($ttfdata, $opts = array()) {
+        $this->_table = array();
+        $this->_tableData = array();
+        $this->_tableGap = array();
+        $this->_tableDirOffset = array();
         $bit = new IO_Bit();
         $bit->input($ttfdata);
         $this->_scalerType = $bit->incrementOffset(4, 0); // unknown field
